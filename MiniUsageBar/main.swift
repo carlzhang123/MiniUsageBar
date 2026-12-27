@@ -825,7 +825,73 @@ final class MenuBarMeter {
     }
 }
 
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class MenuInfoItemView: NSView {
+    private let label = NSTextField(labelWithString: "")
+    private let isHeader: Bool
+    private let horizontalPadding: CGFloat = 14
+    private let verticalPadding: CGFloat = 3
+    private var lastIsDark: Bool?
+
+    init(title: String, isHeader: Bool) {
+        self.isHeader = isHeader
+        super.init(frame: .zero)
+        autoresizingMask = [.width]
+        label.font = isHeader
+            ? .systemFont(ofSize: 12, weight: .semibold)
+            : .monospacedDigitSystemFont(ofSize: 13, weight: .regular)
+        label.lineBreakMode = .byTruncatingTail
+        label.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(label)
+        NSLayoutConstraint.activate([
+            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: horizontalPadding),
+            label.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -horizontalPadding),
+            label.centerYAnchor.constraint(equalTo: centerYAnchor)
+        ])
+        setTitle(title)
+        updateColor()
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        updateColor()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateColor()
+    }
+
+    override func viewWillDraw() {
+        super.viewWillDraw()
+        updateColor()
+    }
+
+    func updateColor(for preferredAppearance: NSAppearance? = nil) {
+        let appearance = preferredAppearance ?? window?.effectiveAppearance ?? NSApp.effectiveAppearance
+        let matched = appearance.bestMatch(from: [.darkAqua, .vibrantDark, .aqua, .vibrantLight])
+        let isDark = (matched == .darkAqua || matched == .vibrantDark)
+        guard isDark != lastIsDark else { return }
+        lastIsDark = isDark
+        let alpha: CGFloat = isHeader ? 0.52 : 0.68
+        label.textColor = (isDark ? NSColor.white : NSColor.black).withAlphaComponent(alpha)
+        label.needsDisplay = true
+    }
+
+    func setTitle(_ title: String) {
+        label.stringValue = title
+        let textSize = label.intrinsicContentSize
+        frame = NSRect(
+            x: 0,
+            y: 0,
+            width: ceil(textSize.width) + horizontalPadding * 2,
+            height: ceil(textSize.height) + verticalPadding * 2
+        )
+    }
+}
+
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private enum PreferenceKey {
         static let showGPT = "display.showGPT"
         static let showGemini = "display.showGemini"
@@ -898,11 +964,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         updateToolTip()
 
         let menu = NSMenu()
+        menu.delegate = self
 
-        gptHeaderMenuItem = NSMenuItem(title: "GPT (Codex)", action: nil, keyEquivalent: "")
-        gptHeaderMenuItem.isEnabled = false
-        gptFiveHourMenuItem = NSMenuItem(title: "5 小时剩余：正在读取…", action: nil, keyEquivalent: "")
-        gptWeeklyMenuItem = NSMenuItem(title: "每周剩余：正在读取…", action: nil, keyEquivalent: "")
+        gptHeaderMenuItem = makeMenuInfoItem(title: "GPT (Codex)", isHeader: true)
+        gptFiveHourMenuItem = makeMenuInfoItem(title: "5 小时剩余：正在读取…", isHeader: false)
+        gptWeeklyMenuItem = makeMenuInfoItem(title: "每周剩余：正在读取…", isHeader: false)
         menu.addItem(gptHeaderMenuItem)
         menu.addItem(gptFiveHourMenuItem)
         menu.addItem(gptWeeklyMenuItem)
@@ -910,10 +976,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         providerSeparatorMenuItem = .separator()
         menu.addItem(providerSeparatorMenuItem)
 
-        geminiHeaderMenuItem = NSMenuItem(title: "Gemini (Antigravity)", action: nil, keyEquivalent: "")
-        geminiHeaderMenuItem.isEnabled = false
-        geminiFiveHourMenuItem = NSMenuItem(title: "5 小时剩余：正在读取…", action: nil, keyEquivalent: "")
-        geminiWeeklyMenuItem = NSMenuItem(title: "每周剩余：正在读取…", action: nil, keyEquivalent: "")
+        geminiHeaderMenuItem = makeMenuInfoItem(title: "Gemini (Antigravity)", isHeader: true)
+        geminiFiveHourMenuItem = makeMenuInfoItem(title: "5 小时剩余：正在读取…", isHeader: false)
+        geminiWeeklyMenuItem = makeMenuInfoItem(title: "每周剩余：正在读取…", isHeader: false)
         menu.addItem(geminiHeaderMenuItem)
         menu.addItem(geminiFiveHourMenuItem)
         menu.addItem(geminiWeeklyMenuItem)
@@ -1141,6 +1206,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    func menuWillOpen(_ menu: NSMenu) {
+        let appearance = NSApp.effectiveAppearance
+        for item in menu.items {
+            (item.view as? MenuInfoItemView)?.updateColor(for: appearance)
+        }
+    }
+
+    private func makeMenuInfoItem(title: String, isHeader: Bool) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        item.isEnabled = false
+        item.view = MenuInfoItemView(title: title, isHeader: isHeader)
+        return item
+    }
+
+    private func setMenuInfoTitle(_ item: NSMenuItem, title: String) {
+        item.title = title
+        (item.view as? MenuInfoItemView)?.setTitle(title)
+    }
+
     private func updateCodexMenuItems() {
         gptHeaderMenuItem.isHidden = !showGPT
         guard showGPT else {
@@ -1151,22 +1235,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let error = latestCodexError {
             gptFiveHourMenuItem.isHidden = false
             gptWeeklyMenuItem.isHidden = false
-            gptFiveHourMenuItem.title = "读取失败：\(error.localizedDescription)"
-            gptWeeklyMenuItem.title = "请确认 ChatGPT 已登录"
+            setMenuInfoTitle(gptFiveHourMenuItem, title: "读取失败：\(error.localizedDescription)")
+            setMenuInfoTitle(gptWeeklyMenuItem, title: "请确认 ChatGPT 已登录")
         } else if let snapshot = latestCodexSnapshot {
             gptFiveHourMenuItem.isHidden = snapshot.fiveHour == nil
             gptWeeklyMenuItem.isHidden = snapshot.weekly == nil
             if let window = snapshot.fiveHour {
-                gptFiveHourMenuItem.title = menuDescription(prefix: "5 小时剩余", window: window)
+                setMenuInfoTitle(gptFiveHourMenuItem, title: menuDescription(prefix: "5 小时剩余", window: window))
             }
             if let window = snapshot.weekly {
-                gptWeeklyMenuItem.title = menuDescription(prefix: "每周剩余", window: window)
+                setMenuInfoTitle(gptWeeklyMenuItem, title: menuDescription(prefix: "每周剩余", window: window))
             }
         } else {
             gptFiveHourMenuItem.isHidden = false
             gptWeeklyMenuItem.isHidden = false
-            gptFiveHourMenuItem.title = "5 小时剩余：正在读取…"
-            gptWeeklyMenuItem.title = "每周剩余：正在读取…"
+            setMenuInfoTitle(gptFiveHourMenuItem, title: "5 小时剩余：正在读取…")
+            setMenuInfoTitle(gptWeeklyMenuItem, title: "每周剩余：正在读取…")
         }
     }
 
@@ -1180,28 +1264,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let error = latestAntigravityError {
             geminiFiveHourMenuItem.isHidden = false
             geminiWeeklyMenuItem.isHidden = false
-            geminiFiveHourMenuItem.title = "读取失败：\(error.localizedDescription)"
-            geminiWeeklyMenuItem.title = "请确认 Antigravity 已登录"
+            setMenuInfoTitle(geminiFiveHourMenuItem, title: "读取失败：\(error.localizedDescription)")
+            setMenuInfoTitle(geminiWeeklyMenuItem, title: "请确认 Antigravity 已登录")
         } else if let snapshot = latestAntigravitySnapshot {
             if let gemini = snapshot.gemini {
                 geminiFiveHourMenuItem.isHidden = gemini.fiveHour == nil
                 geminiWeeklyMenuItem.isHidden = gemini.weekly == nil
                 if let window = gemini.fiveHour {
-                    geminiFiveHourMenuItem.title = menuDescription(prefix: "5 小时剩余", window: window)
+                    setMenuInfoTitle(geminiFiveHourMenuItem, title: menuDescription(prefix: "5 小时剩余", window: window))
                 }
                 if let window = gemini.weekly {
-                    geminiWeeklyMenuItem.title = menuDescription(prefix: "每周剩余", window: window)
+                    setMenuInfoTitle(geminiWeeklyMenuItem, title: menuDescription(prefix: "每周剩余", window: window))
                 }
             } else {
                 geminiFiveHourMenuItem.isHidden = false
                 geminiWeeklyMenuItem.isHidden = true
-                geminiFiveHourMenuItem.title = "未获取到 Gemini 配额数据"
+                setMenuInfoTitle(geminiFiveHourMenuItem, title: "未获取到 Gemini 配额数据")
             }
         } else {
             geminiFiveHourMenuItem.isHidden = false
             geminiWeeklyMenuItem.isHidden = false
-            geminiFiveHourMenuItem.title = "5 小时剩余：正在读取…"
-            geminiWeeklyMenuItem.title = "每周剩余：正在读取…"
+            setMenuInfoTitle(geminiFiveHourMenuItem, title: "5 小时剩余：正在读取…")
+            setMenuInfoTitle(geminiWeeklyMenuItem, title: "每周剩余：正在读取…")
         }
     }
 
